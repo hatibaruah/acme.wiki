@@ -1,67 +1,71 @@
-# Automating TLS Certificate Provisioning in AKS using Cert-Manager, Let's Encrypt, and GitHub Enterprise
+Automating TLS Certificate Provisioning in AKS using Cert-Manager, Let's Encrypt, and GitHub Enterprise
 
-## Overview
+Overview
 
-This document provides a consolidated guide to automate the provisioning and renewal of TLS certificates for `cloud.native.com` using cert-manager, Let's Encrypt, and Flux CD in an Azure Kubernetes Service (AKS) environment. The setup uses GitHub Enterprise (`native1233.cloud.github.com`) as the GitOps repository and Cloudflare as the DNS provider.
+This document provides a consolidated guide to automate the provisioning and renewal of TLS certificates for cloud.health.org using cert-manager, Let's Encrypt, and Flux CD in an Azure Kubernetes Service (AKS) environment. The setup uses GitHub Enterprise (ase.cloud.github.com) as the GitOps repository and Cloudflare as the DNS provider.
 
-## Prerequisites
+Prerequisites
 
-* Azure CLI, kubectl, Helm, Flux CLI installed
-* Access to an AKS cluster
-* A GitHub Enterprise repository (e.g., `ase.cloud.github.com/org/aks-gitops-infra`)
-* Cloudflare API Token with DNS zone edit permissions
-* Domain: `cloud.health.org` managed in Cloudflare
+Azure CLI, kubectl, Helm, Flux CLI installed
 
-## High-Level Architecture
+Access to an AKS cluster
 
-* **GitOps Repository**: GitHub Enterprise
-* **Continuous Delivery**: Flux CD
-* **TLS Management**: cert-manager
-* **Certificate Authority**: Let's Encrypt (ACME)
-* **DNS Challenge**: Cloudflare DNS01
-* **Deployment Tool**: Helm
-* **Namespace**: All resources in a custom namespace (`tls-infra`)
+A GitHub Enterprise repository (e.g., ase.cloud.github.com/org/aks-gitops-infra)
 
----
+Cloudflare API Token with DNS zone edit permissions (stored securely in Azure Key Vault)
 
-## Step-by-Step Implementation
+Domain: cloud.health.org managed in Cloudflare
 
-### Step 1: Set Up GitHub Enterprise Repo
+High-Level Architecture
 
-1. Create a private repository on `native1233.cloud.github.com` (e.g., `aks-gitops-infra`).
-2. Create directory structure:
+GitOps Repository: GitHub Enterprise
 
-   ```
-   aks-gitops-infra/
-   ├── clusters/
-   │   └── aks-dev/
-   │       ├── flux-system/
-   │       └── infrastructure/
-   │           ├── cert-manager/
-   │           └── namespaces/
-   └── charts/
-       └── cert-manager-config/
-   ```
+Continuous Delivery: Flux CD
 
-### Step 2: Bootstrap Flux CD
+TLS Management: cert-manager
 
-```bash
+Certificate Authority: Let's Encrypt (ACME)
+
+DNS Challenge: Cloudflare DNS01
+
+Deployment Tool: Helm
+
+Namespace: All resources in a custom namespace (tls-infra)
+
+Step-by-Step Implementation
+
+Step 1: Set Up GitHub Enterprise Repo
+
+Create a private repository on ase.cloud.github.com (e.g., aks-gitops-infra).
+
+Create directory structure:
+
+aks-gitops-infra/
+├── clusters/
+│   └── aks-dev/
+│       ├── flux-system/
+│       └── infrastructure/
+│           ├── cert-manager/
+│           └── namespaces/
+└── charts/
+    └── cert-manager-config/
+
+Step 2: Bootstrap Flux CD
+
 flux bootstrap github \
-  --hostname=native1233.cloud.github.com \
+  --hostname=ase.cloud.github.com \
   --owner=my-org \
   --repository=aks-gitops-infra \
   --branch=main \
   --path=clusters/aks-dev \
   --personal=false
-```
 
-### Step 3: Deploy cert-manager via Flux
+Step 3: Deploy cert-manager via Flux
 
-#### 3.1 Create HelmRepository
+3.1 Create HelmRepository
 
-File: `clusters/aks-dev/infrastructure/cert-manager/helmrepo.yaml`
+File: clusters/aks-dev/infrastructure/cert-manager/helmrepo.yaml
 
-```yaml
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
 metadata:
@@ -70,13 +74,11 @@ metadata:
 spec:
   url: https://charts.jetstack.io
   interval: 10m
-```
 
-#### 3.2 Create HelmRelease
+3.2 Create HelmRelease
 
-File: `clusters/aks-dev/infrastructure/cert-manager/helmrelease.yaml`
+File: clusters/aks-dev/infrastructure/cert-manager/helmrelease.yaml
 
-```yaml
 apiVersion: helm.toolkit.fluxcd.io/v2beta1
 kind: HelmRelease
 metadata:
@@ -96,74 +98,73 @@ spec:
     crds: Create
   values:
     installCRDs: true
-```
 
-### Step 4: Prepare Custom Helm Chart (`cert-manager-config`)
+Step 4: Prepare Custom Helm Chart (cert-manager-config)
 
-#### Directory Structure:
+Directory Structure:
 
-```
 charts/cert-manager-config/
 ├── Chart.yaml
 ├── values.yaml
 └── templates/
     ├── namespace.yaml
-    ├── cloudflare-secret.yaml
+    ├── azure-keyvault-secret.yaml
     ├── clusterissuer.yaml
     └── certificate.yaml
-```
 
-#### Chart.yaml
+Chart.yaml
 
-```yaml
 apiVersion: v2
 name: cert-manager-config
 description: TLS automation using Cloudflare and Let's Encrypt
 type: application
 version: 0.1.0
-```
 
-#### values.yaml
+values.yaml
 
-```yaml
 namespace: tls-infra
 cloudflare:
   email: your-email@example.com
-  apiToken: ""
 acme:
   email: your-email@example.com
   server: https://acme-v02.api.letsencrypt.org/directory
   privateKeySecretName: letsencrypt-private-key
 certificate:
-  domain: native.health.com
+  domain: cloud.health.org
   secretName: cloud-health-org-tls
-```
+azureKeyVault:
+  name: my-keyvault
+  secretName: cloudflare-api-token
 
-#### namespace.yaml
+namespace.yaml
 
-```yaml
 apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ .Values.namespace }}
-```
 
-#### cloudflare-secret.yaml
+azure-keyvault-secret.yaml
 
-```yaml
-apiVersion: v1
-kind: Secret
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
 metadata:
   name: cloudflare-api-token-secret
   namespace: {{ .Values.namespace }}
-type: Opaque
-stringData:
-  api-token: {{ .Values.cloudflare.apiToken | quote }}
-```
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: azure-keyvault
+    kind: ClusterSecretStore
+  target:
+    name: cloudflare-api-token-secret
+    creationPolicy: Owner
+  data:
+    - secretKey: api-token
+      remoteRef:
+        key: {{ .Values.azureKeyVault.secretName }}
 
-#### clusterissuer.yaml
+clusterissuer.yaml
 
-```yaml
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -181,11 +182,9 @@ spec:
           apiTokenSecretRef:
             name: cloudflare-api-token-secret
             key: api-token
-```
 
-#### certificate.yaml
+certificate.yaml
 
-```yaml
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -198,13 +197,11 @@ spec:
     kind: ClusterIssuer
   dnsNames:
   - {{ .Values.certificate.domain }}
-```
 
-### Step 5: Flux HelmRelease for cert-manager-config
+Step 5: Flux HelmRelease for cert-manager-config
 
-File: `clusters/aks-dev/infrastructure/cert-manager-config/helmrelease.yaml`
+File: clusters/aks-dev/infrastructure/cert-manager-config/helmrelease.yaml
 
-```yaml
 apiVersion: helm.toolkit.fluxcd.io/v2beta1
 kind: HelmRelease
 metadata:
@@ -223,47 +220,65 @@ spec:
     namespace: tls-infra
     cloudflare:
       email: your-email@example.com
-      apiToken: ${CLOUDFLARE_TOKEN}
     acme:
       email: your-email@example.com
       server: https://acme-v02.api.letsencrypt.org/directory
       privateKeySecretName: letsencrypt-private-key
     certificate:
-      domain: native1233.health.org
+      domain: cloud.health.org
       secretName: cloud-health-org-tls
-```
+    azureKeyVault:
+      name: my-keyvault
+      secretName: cloudflare-api-token
 
-> Replace `${CLOUDFLARE_TOKEN}` with secure method (SealedSecrets or External Secrets).
+Step 6: Configure Azure Key Vault Integration
 
-### Step 6: Commit and Push
+Ensure the Azure Key Vault my-keyvault contains a secret cloudflare-api-token with your Cloudflare token.
 
-```bash
+Configure ClusterSecretStore for External Secrets:
+
+apiVersion: external-secrets.io/v1beta1
+kind: ClusterSecretStore
+metadata:
+  name: azure-keyvault
+spec:
+  provider:
+    azurekv:
+      tenantId: <TENANT_ID>
+      vaultUrl: https://my-keyvault.vault.azure.net/
+      authSecretRef:
+        clientId:
+          name: azure-auth
+          key: client-id
+          namespace: external-secrets
+        clientSecret:
+          name: azure-auth
+          key: client-secret
+          namespace: external-secrets
+        tenantId:
+          name: azure-auth
+          key: tenant-id
+          namespace: external-secrets
+
+Step 7: Commit and Push
+
 git add .
-git commit -m "Add cert-manager TLS automation"
+git commit -m "Add cert-manager TLS automation with Azure Key Vault"
 git push origin main
-```
 
 Flux will automatically detect and apply the changes.
 
-### Step 7: Validate
+Step 8: Validate
 
-```bash
 kubectl get pods -n tls-infra
 kubectl get certificate -n tls-infra
 kubectl describe certificate cloud-health-org-cert -n tls-infra
-kubectl get secret native.cloud-tls -n tls-infra
-```
+kubectl get secret cloud-health-org-tls -n tls-infra
 
----
+Notes
 
-## Notes
+All cert-manager resources run in tls-infra namespace.
 
-* All cert-manager resources run in `tls-infra` namespace.
-* Certificates can be exported using Kubernetes External Secrets or manual sync if workload is outside AKS.
-* Secure secrets handling is highly recommended using tools like SealedSecrets, External Secrets Operator, or Azure Key Vault.
+Cloudflare token is securely referenced via Azure Key Vault using External Secrets.
 
----
-
-## Outcome
-
-After following this guide, AKS will automatically issue and renew TLS certificates for `cloud.health.org` using Let's Encrypt via DNS validation with Cloudflare, managed through Flux CD and Helm charts in a GitHub Enterprise repo.
+Use SealedSecrets or Key Vault for other sensitive data.
